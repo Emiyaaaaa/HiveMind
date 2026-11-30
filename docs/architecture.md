@@ -147,6 +147,13 @@ runs can emit one step per agent turn. Token deltas, messages, native tool
 events, and Hivemind-managed tools (via `AdapterToolSurface`) are translated
 to the same adapter contract.
 
+The official OpenAI Agents SDK integration lives in `integrations/openai-agents`
+and registers the `openai-agents` entry point. A trusted `agent_factory`
+returns an existing Agents SDK agent. One run maps to one step unless
+`per_agent_steps` is set, in which case a handoff starts a new step. Token
+deltas, messages, native function tools, and Hivemind-managed tools are
+translated to the same adapter contract.
+
 ## MCP tool bridge
 
 MCP (Model Context Protocol) tools are wired through a shared bridge so every
