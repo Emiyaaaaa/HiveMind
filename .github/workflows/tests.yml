@@ -57,7 +57,7 @@ jobs:
         working-directory: sdk/typescript
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           # node --test with glob patterns needs Node 21+.
           node-version: "22"
