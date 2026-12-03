@@ -47,6 +47,16 @@ updates:
       - dependencies
       - python
 
+  - package-ecosystem: pip
+    directory: /integrations/openai-agents
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - python
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

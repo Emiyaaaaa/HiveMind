@@ -216,7 +216,10 @@ Official adapters can also ship as entry-point plugins. The PydanticAI package
 in [`integrations/pydantic-ai`](integrations/pydantic-ai) loads an existing
 PydanticAI Agent through a trusted factory and maps its streamed text, output,
 model usage, and native tool/MCP events onto the same contract without adding
-PydanticAI to the core backend dependency set.
+PydanticAI to the core backend dependency set. The OpenAI Agents SDK package in
+[`integrations/openai-agents`](integrations/openai-agents) does the same for an
+existing Agents SDK `Agent`, including streamed text, handoffs, and Hivemind
+tool bridging.
 
 ## Current architecture (summary)
 
