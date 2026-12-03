@@ -38,10 +38,10 @@ Alembic for persistence, and Redis for job queues and live events.
 
 ## Core capabilities
 
-- **Orchestrator adapters.** The default adapter uses LangGraph. The official
-PydanticAI integration ships as an installable plugin, and additional adapters
-can be registered for AutoGen, CrewAI or internal frameworks without changing
-the API or database schema.
+- **Orchestrator adapters.** The default adapter uses LangGraph. Official
+PydanticAI, AutoGen, OpenAI Agents SDK, and CrewAI integrations ship as
+installable plugins. Additional adapters can be registered for internal
+frameworks without changing the API or database schema.
 - **Persistent execution model.** `Run`, `Step`, `Message`, `ToolCall` and
 `Checkpoint` are first-class database entities. They provide a common
 observability surface across different orchestration engines.
@@ -219,7 +219,9 @@ model usage, and native tool/MCP events onto the same contract without adding
 PydanticAI to the core backend dependency set. The OpenAI Agents SDK package in
 [`integrations/openai-agents`](integrations/openai-agents) does the same for an
 existing Agents SDK `Agent`, including streamed text, handoffs, and Hivemind
-tool bridging.
+tool bridging. The CrewAI package in [`integrations/crewai`](integrations/crewai)
+loads an existing Crew through a trusted factory and maps one kickoff, its task
+outputs, and token usage onto the same contract.
 
 ## Current architecture (summary)
 

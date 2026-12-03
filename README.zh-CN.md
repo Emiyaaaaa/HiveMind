@@ -35,8 +35,8 @@ Python worker 执行 adapter，SQLAlchemy + Alembic 负责持久化，Redis 负�
 
 ## 核心能力
 
-- **编排 adapter。** 默认 adapter 使用 LangGraph。官方 PydanticAI 与 OpenAI
-Agents SDK 集成以可安装插件提供；AutoGen、CrewAI 或内部框架也可以通过相同
+- **编排 adapter。** 默认 adapter 使用 LangGraph。官方 PydanticAI、AutoGen、OpenAI
+Agents SDK 与 CrewAI 集成以可安装插件提供；内部框架也可以通过相同
 接口注册接入，不需要修改 API 或数据库模型。
 - **持久化执行模型。** `Run`、`Step`、`Message`、`ToolCall` 和 `Checkpoint`
 是一等数据库实体，为不同编排引擎提供统一的可观测数据面。
@@ -182,6 +182,8 @@ usage 及原生工具/MCP 事件映射到同一契约，同时不向核心 backe
 PydanticAI 依赖。
 [`integrations/openai-agents`](integrations/openai-agents) 中的 OpenAI Agents
 SDK 包以同样方式接入现有 Agent，包括流式文本、handoff 和 Hivemind 工具桥。
+[`integrations/crewai`](integrations/crewai) 中的 CrewAI 包通过受信任 factory
+加载现有 Crew，把一次 kickoff 的任务输出和 token 用量映射到同一契约。
 
 ## 当前架构（摘要）
 
