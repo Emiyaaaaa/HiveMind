@@ -154,6 +154,12 @@ returns an existing Agents SDK agent. One run maps to one step unless
 deltas, messages, native function tools, and Hivemind-managed tools are
 translated to the same adapter contract.
 
+The official CrewAI integration lives in `integrations/crewai` and registers
+the `crewai` entry point. A trusted `crew_factory` returns an existing Crew.
+One kickoff maps to one step. Task outputs, token usage, optional stream
+chunks, and Hivemind-managed tools are translated to the same adapter contract.
+The plugin does not rebuild crews from JSON or implement checkpoint/resume.
+
 ## MCP tool bridge
 
 MCP (Model Context Protocol) tools are wired through a shared bridge so every
