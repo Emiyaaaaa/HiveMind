@@ -50,11 +50,17 @@ if ! command -v gh >/dev/null 2>&1; then
   exit 1
 fi
 
-gh pr edit --title "${intended_title}" --body-file "${body_file}" >/dev/null
+if [[ -z "${GH_REPO:-}" ]]; then
+  echo "error: GH_REPO is not set. Export the collect-context pr_repo before editing." >&2
+  echo "error: refusing to guess the repo; a fork checkout must edit the parent PR." >&2
+  exit 1
+fi
 
-viewed_title="$(gh pr view --json title --jq .title)"
-viewed_body="$(gh pr view --json body --jq .body)"
-url="$(gh pr view --json url --jq .url)"
+gh pr edit --repo "${GH_REPO}" --title "${intended_title}" --body-file "${body_file}" >/dev/null
+
+viewed_title="$(gh pr view --repo "${GH_REPO}" --json title --jq .title)"
+viewed_body="$(gh pr view --repo "${GH_REPO}" --json body --jq .body)"
+url="$(gh pr view --repo "${GH_REPO}" --json url --jq .url)"
 
 if printf '%s\n' "${viewed_title}" "${viewed_body}" | has_cursor; then
   echo "error: published PR title/body still contain cursor after edit" >&2

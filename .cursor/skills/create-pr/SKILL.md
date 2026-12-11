@@ -31,6 +31,23 @@ PR title/body、commit message **都不能带有任何 cursor 相关的字样**�
 
 仅在用户显式要求创建 PR、打开 pull request、执行本 skill 时运行。不要在提交、推送、或闲聊里主动开 PR。切分支、暂存、commit 走 `create-branch` skill，不要在本 skill 里做。
 
+## GitHub 账号与 PR 目标
+
+本机 `gh auth` 的默认登录**不是** PR 作者。先看 `collect-context.sh` 打出的 `token_file`、`token_login`、`pr_repo`、`pr_head`、`push_remote`，不要自己猜仓库或账号。
+
+Token 文件按这个顺序找，命中即停：仓库上一级的 `../token.txt`、`../token txt`，然后仓库根目录的 `token.txt`。找到之后，后面每一次 `gh` 都用它，不要用默认的 `gh auth` 账号：
+
+```bash
+export GH_TOKEN="$(tr -d '[:space:]' < "${TOKEN_FILE}")"
+export GH_REPO="${PR_REPO}"
+```
+
+`${TOKEN_FILE}` 用脚本打出的 `token_file`（相对仓库根目录）。`${PR_REPO}` 用 `pr_repo`。禁止把 token 原文写进命令输出、PR、commit。禁止为了换账号去跑 `gh auth login` 或改全局 `gh` 配置，除非用户明确要求。
+
+`pr_repo` 是 PR 的 **base 仓库**。origin 如果是 fork（`pr_is_fork: true`），`pr_repo` 必须是 GitHub 上的 parent（上游主仓库），`pr_head` 必须是 `forkOwner:branch`。代码仍然推到 `push_remote`（通常是 origin，也就是 fork），这样主仓库才看得到 head。
+
+禁止因为 token 在 fork 上是 admin，或者主仓库返回 `must be a collaborator`，就把 `--repo` 改成 fork。那会开成 fork 自己合自己。权限不够就停下，说明 `token_login` 对 `pr_repo` 开不了 PR。只有用户明确说「给 fork 自己开 PR」时，才把目标改成 fork。
+
 ## 工作流
 
 按顺序执行。任一步失败则停下并说明原因，不要继续 `gh pr create`。
@@ -50,21 +67,25 @@ PR title/body、commit message **都不能带有任何 cursor 相关的字样**�
 
 从仓库根目录执行 `.cursor/skills/create-pr/scripts/collect-context.sh`。它会打印：
 
+- `token_file` / `token_login`：用哪个 token、它是谁。`token_file: none` 表示没找到 token 文件。
+- `pr_repo` / `pr_base` / `pr_head` / `pr_is_fork`：PR 开到哪个仓库、base 分支、head。fork 时 `pr_repo` 是上游主仓库，不是 origin。
+- `push_remote`：代码推到哪里（fork 的 origin）。
+- `base_ref`：拿来做 diff 的上游分支（fork 时优先 `upstream/<base>`）。
 - **HEAD**：上一条 git 记录（`git log -1 --format=fuller` + `%B` 全文含 trailer）
-- 当前分支、默认 base、是否已 push、`range_has_cursor`
-- `base...HEAD` 的 commit 列表与 diffstat
-- 工作区是否干净
+- `existing_pr`：`pr_repo` 上这个 head 是否已有 OPEN PR
+- `base_ref...HEAD` 的 commit 列表与 diffstat
+- 工作区是否干净、`range_has_cursor`
 
 标题与正文**以上一条（HEAD）提交为主**。若该分支相对 base 还有更早提交，把它们并入 Changes / Test plan，不要只复述 HEAD 的 subject 而漏掉其余 diff。
 
-需要补细节时再跑（不要打印带凭据的 remote URL）：
+需要补细节时再跑（不要打印带凭据的 remote URL，不要打印 token）：
 
 ```bash
 git show --format= --no-ext-diff HEAD
-git diff --stat "${BASE}...HEAD"
+git diff --stat "${BASE_REF}...HEAD"
 ```
 
-`${BASE}` 用脚本输出的 default base（通常是 `origin/main`）。
+`${BASE_REF}` 用脚本输出的 `base_ref`，不要改用 fork 的 `origin/main` 当主仓库已经有 `upstream`。
 
 ### 2. 预检
 
@@ -72,9 +93,9 @@ git diff --stat "${BASE}...HEAD"
 |------|------|
 | 当前就在默认分支（`main` / `master`） | 停止。请用户先执行 `create-branch`，或切到 feature 分支后再执行。 |
 | 工作区有未提交改动 | 警告用户：PR 只包含已提交内容。不要擅自 commit。 |
-| `gh pr view` 对该分支已有 **OPEN** 的 PR | 停止，返回已有 URL，不要再 create。MERGED / CLOSED 不挡。 |
-| HEAD 与默认分支没有 diff | 停止，没有可开的 PR。 |
-| `gh` 未登录 / 无权限 | 停止，说明要用 `gh auth status` 检查。 |
+| `existing_pr` 在 `pr_repo` 上已是 **OPEN** | 停止，返回已有 URL，不要再 create。MERGED / CLOSED 不挡。不要把 fork 上的同名 PR 当成主仓库 PR。 |
+| HEAD 与 `base_ref` 没有 diff | 停止，没有可开的 PR。 |
+| `token_file: none`，或 `token_login` 对 `pr_repo` 返回 `must be a collaborator` / 403 | 停止。说明缺 token 文件，或这个 token 不能向上游开 PR。不要改开到 fork。 |
 | `range_has_cursor: true` | **不要停止、不要 push。** 进入步骤 3 用 commit-tree 清 trailer。 |
 
 禁止：改 git config、`--no-verify` / `--no-gpg-sign`、interactive rebase、`git add .`、`git commit`（会再注入 Cursor）。`--force` / `--force-with-lease` 仅步骤 5 在刚 rewrite 且已有 upstream 时允许。
@@ -161,7 +182,7 @@ EOF
 
 ### 5. Push
 
-先确认 `range_has_cursor: false`，否则回到步骤 3。分支未跟踪远程，或 local 超前 remote 时：
+先确认 `range_has_cursor: false`，否则回到步骤 3。推送到 `push_remote`（fork checkout 就是 origin，不是上游主仓库）。分支未跟踪远程，或 local 超前 remote 时：
 
 ```bash
 git push -u origin HEAD
@@ -173,27 +194,30 @@ git push -u origin HEAD
 git push --force-with-lease
 ```
 
-不要无条件 force。不要 push 到 `main`/`master`。
+不要无条件 force。不要 push 到 `main`/`master`，也不要 push 到上游主仓库。
 
 ### 6. 创建 PR
 
-用 `--title` + `--body-file`，不要 HEREDOC 嵌套进 `--body` 再以为发布稿就是它：
+先导出 collect-context 的 token 和 `pr_repo`。用 `--title` + `--body-file`，不要 HEREDOC 嵌套进 `--body` 再以为发布稿就是它：
 
 ```bash
-gh pr create --base "${BASE_NAME}" --title "$(cat "${TITLE_FILE}")" --body-file "${BODY_FILE}"
+export GH_TOKEN="$(tr -d '[:space:]' < "${TOKEN_FILE}")"
+export GH_REPO="${PR_REPO}"
+gh pr create --repo "${GH_REPO}" --base "${PR_BASE}" --head "${PR_HEAD}" \
+  --title "$(cat "${TITLE_FILE}")" --body-file "${BODY_FILE}"
 ```
 
-`${BASE_NAME}` 是短名（`main`），不是 `origin/main`。仅当用户明确要求 draft 时加 `--draft`。
+`${PR_REPO}`、`${PR_BASE}`、`${PR_HEAD}` 用脚本字段 `pr_repo`、`pr_base`、`pr_head`。fork 时 `--head` 必须是 `forkOwner:branch`，`--repo` 必须是上游主仓库。仅当用户明确要求 draft 时加 `--draft`。
 
 ### 7. 发布后立刻核对并清掉平台注入
 
-`gh pr create` 返回 URL **不算完成**。立刻：
+`gh pr create` 返回 URL **不算完成**。`GH_TOKEN` 和 `GH_REPO` 保持为上一步的值（`GH_REPO` 必须是 `pr_repo`，不能空着），立刻：
 
 ```bash
 .cursor/skills/create-pr/scripts/scrub-pr.sh --title-file "${TITLE_FILE}" --body-file "${BODY_FILE}"
 ```
 
-脚本会 `gh pr edit` 写回干净稿，再 `gh pr view`。title/body 仍含 cursor 则失败，**不要把 URL 发给用户当成功**。
+脚本会按 `GH_REPO` 做 `gh pr edit`，再 `gh pr view`。没设 `GH_REPO` 会直接失败，避免改到 fork 上的另一张 PR。title/body 仍含 cursor 则失败，**不要把 URL 发给用户当成功**。
 
 不要跳过 view。不要以为 create 时传的 body 就是线上 body。
 
