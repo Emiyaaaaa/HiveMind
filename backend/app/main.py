@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+import app.models  # register metadata for create_all
 from app import __version__
 
 # Importing the package registers the built-in adapters as a side effect.
@@ -15,9 +16,9 @@ from app.core.logging import get_logger, setup_logging
 from app.core.telemetry import instrument_fastapi, setup_telemetry, shutdown_telemetry
 from app.db.base import Base
 from app.db.session import engine
+from app.db.vector import ensure_pgvector
 from app.events import get_event_bus
 from app.runtime.webhooks import get_webhook_dispatcher
-import app.models  # noqa: F401 — register metadata for create_all
 
 setup_logging()
 logger = get_logger("app")
@@ -29,6 +30,7 @@ async def lifespan(app: FastAPI):
     # Ensure tables exist for SQLite dev mode. In production with Postgres,
     # `alembic upgrade head` is the source of truth.
     async with engine.begin() as conn:
+        await ensure_pgvector(conn)
         await conn.run_sync(Base.metadata.create_all)
 
     bus = get_event_bus()

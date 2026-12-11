@@ -10,6 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ulid import ULID
 
 from app.db.base import Base
+from app.db.vector import EmbeddingColumn
 from app.models.agent import DEFAULT_TENANT_ID
 
 
@@ -38,6 +39,7 @@ class MemoryItem(Base):
     scope: Mapped[str] = mapped_column(String(16), nullable=False)
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[list[float] | None] = mapped_column(EmbeddingColumn(), nullable=True)
     source_run_id: Mapped[str | None] = mapped_column(
         ForeignKey("runs.id", ondelete="SET NULL"), nullable=True
     )

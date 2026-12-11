@@ -90,7 +90,7 @@ postgres:
   # Demo-only in-cluster Postgres. Production should set enabled=false and
   # point database.url at a managed instance.
   enabled: false
-  image: postgres:16-alpine
+  image: pgvector/pgvector:pg16
   auth:
     username: agentflow
     password: agentflow

@@ -1,8 +1,8 @@
 """Write a short episode when a Run finishes, and recall it into the next one.
 
-Recall is recency plus token overlap (including CJK characters). Embeddings
-are still out of scope. Builtin ``memory.search`` / ``memory.store`` go
-through ``RunMemoryPortal``, which calls ``search`` / ``store`` here.
+When an embedding client is configured, search and recall rank by cosine
+similarity (pgvector on Postgres, in-process on SQLite). Otherwise ranking
+stays recency plus token overlap, including CJK characters.
 """
 
 from __future__ import annotations
@@ -12,18 +12,23 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.base import MemoryHit
+from app.core.logging import get_logger
+from app.db.vector import format_vector_literal
 from app.models.memory import MemoryItem
 from app.models.run import Message, Run, RunStatus, Step, ToolCall
+from app.runtime.embeddings import TextEmbedder, cosine_similarity, get_embedder
 
 SCOPES = frozenset({"thread", "agent", "project", "user"})
 KINDS = frozenset({"episode", "fact", "document_chunk", "procedure"})
 _RECALL_LIMIT = 3
 _CANDIDATES = 40
 _TOKEN = re.compile(r"[A-Za-z0-9_]+|[\u4e00-\u9fff]")
+_VECTOR_CANDIDATES = 200
+logger = get_logger("memory.episodes")
 
 
 class MemoryNotFound(Exception):
@@ -73,8 +78,13 @@ def _score(query: str, content: str, rank: int) -> float:
 
 
 class EpisodeService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        embedder: TextEmbedder | None = None,
+    ) -> None:
         self.session = session
+        self.embedder = get_embedder() if embedder is None else embedder
 
     async def ingest_run(self, run: Run) -> MemoryItem | None:
         """Replace this run's episode. Caller commits. No-op unless finished."""
@@ -86,6 +96,7 @@ class EpisodeService:
                 MemoryItem.kind == "episode",
             )
         )
+        content = await self._summarize(run)
         item = MemoryItem(
             tenant_id=run.tenant_id,
             project_id=run.project_id,
@@ -93,7 +104,8 @@ class EpisodeService:
             thread_id=run.thread_id,
             scope="thread" if run.thread_id else "agent",
             kind="episode",
-            content=await self._summarize(run),
+            content=content,
+            embedding=await self._embed(content),
             source_run_id=run.id,
             metadata_={"outcome": str(run.status)},
         )
@@ -125,9 +137,17 @@ class EpisodeService:
             )
         else:
             return []
-        stmt = stmt.order_by(MemoryItem.created_at.desc()).limit(_CANDIDATES)
-        rows = list((await self.session.scalars(stmt)).all())
-        return _hits(rows, query, limit)
+        ranked = await self._rank(stmt, query, max(1, limit))
+        return [
+            MemoryHit(
+                id=row.id,
+                content=row.content,
+                score=score,
+                source_run_id=row.source_run_id,
+                kind=row.kind,
+            )
+            for row, score in ranked
+        ]
 
     async def search(
         self,
@@ -158,14 +178,7 @@ class EpisodeService:
             stmt = stmt.where(MemoryItem.project_id == project_id)
         if user_id:
             stmt = stmt.where(MemoryItem.user_id == user_id)
-        stmt = stmt.order_by(MemoryItem.created_at.desc()).limit(_CANDIDATES)
-        rows = list((await self.session.scalars(stmt)).all())
-        ranked = sorted(
-            ((row, _score(query, row.content, index)) for index, row in enumerate(rows)),
-            key=lambda pair: pair[1],
-            reverse=True,
-        )
-        return ranked[: max(1, min(limit, 50))]
+        return await self._rank(stmt, query, max(1, min(limit, 50)))
 
     async def store(
         self,
@@ -207,6 +220,7 @@ class EpisodeService:
             scope=resolved,
             kind=kind,
             content=_clip(text, 8000),
+            embedding=await self._embed(_clip(text, 8000)),
             source_run_id=source_run_id,
             metadata_=dict(metadata or {}),
             expires_at=expires_at,
@@ -236,6 +250,64 @@ class EpisodeService:
             raise MemoryNotFound(memory_id)
         await self.session.delete(item)
         await self.session.commit()
+
+    async def _embed(self, text: str) -> list[float] | None:
+        if self.embedder is None or not text.strip():
+            return None
+        try:
+            return await self.embedder.embed(text)
+        except Exception:
+            logger.exception("memory_embed_failed")
+            return None
+
+    async def _rank(
+        self,
+        stmt,
+        query: str,
+        limit: int,
+    ) -> list[tuple[MemoryItem, float]]:
+        vector = await self._embed(query)
+        if vector is not None:
+            hits = await self._rank_by_vector(stmt, vector, limit)
+            if hits:
+                return hits
+        lexical = stmt.order_by(MemoryItem.created_at.desc()).limit(_CANDIDATES)
+        rows = list((await self.session.scalars(lexical)).all())
+        ranked = sorted(
+            ((row, _score(query, row.content, index)) for index, row in enumerate(rows)),
+            key=lambda pair: pair[1],
+            reverse=True,
+        )
+        return ranked[:limit]
+
+    async def _rank_by_vector(
+        self,
+        stmt,
+        vector: list[float],
+        limit: int,
+    ) -> list[tuple[MemoryItem, float]]:
+        """Nearest embedded rows. Empty when nothing in scope has a vector."""
+        connection = await self.session.connection()
+        embedded = stmt.where(MemoryItem.embedding.is_not(None))
+        if connection.dialect.name == "postgresql":
+            literal = format_vector_literal(vector)
+            ordered = embedded.order_by(
+                text(f"embedding <=> CAST('{literal}' AS vector)")
+            ).limit(limit)
+            rows = list((await self.session.scalars(ordered)).all())
+        else:
+            capped = embedded.order_by(MemoryItem.created_at.desc()).limit(_VECTOR_CANDIDATES)
+            rows = list((await self.session.scalars(capped)).all())
+            rows.sort(
+                key=lambda row: cosine_similarity(vector, list(row.embedding or [])),
+                reverse=True,
+            )
+            rows = rows[:limit]
+        return [
+            (row, cosine_similarity(vector, list(row.embedding or [])))
+            for row in rows
+            if row.embedding
+        ]
 
     async def _summarize(self, run: Run) -> str:
         messages = list(
@@ -281,30 +353,6 @@ class EpisodeService:
         if tool_bits:
             parts.append("tools: " + _clip("; ".join(tool_bits), 200))
         return _clip("\n".join(parts), 1200)
-
-
-def _hits(rows: list[MemoryItem], query: str, limit: int) -> list[MemoryHit]:
-    ranked = sorted(
-        (
-            (
-                row,
-                _score(query, row.content, index),
-            )
-            for index, row in enumerate(rows)
-        ),
-        key=lambda pair: pair[1],
-        reverse=True,
-    )
-    return [
-        MemoryHit(
-            id=row.id,
-            content=row.content,
-            score=score,
-            source_run_id=row.source_run_id,
-            kind=row.kind,
-        )
-        for row, score in ranked[: max(1, limit)]
-    ]
 
 
 class EpisodeErasureHook:
