@@ -32,6 +32,8 @@ from app.core.telemetry import trace_adapter_run
 from app.db.session import SessionLocal
 from app.events import EventBus
 from app.models import Agent, RunStatus
+from app.models.thread import Thread
+from app.runtime.memory_portal import RunMemoryPortal
 from app.runtime.resume_context import (
     RunResumeContext,
     parse_resume_context,
@@ -155,6 +157,7 @@ class RunExecutor:
                 run_messages = await service.load_run_messages(run.id)
 
             thread_messages: list[dict[str, Any]] = []
+            user_id: str | None = None
             if run.thread_id:
                 from app.services.thread_service import ThreadService
 
@@ -164,6 +167,9 @@ class RunExecutor:
                     exclude_run_id=run.id,
                     agent_config=agent_config,
                 )
+                thread_row = await session.get(Thread, run.thread_id)
+                if thread_row is not None and thread_row.tenant_id == run.tenant_id:
+                    user_id = thread_row.user_id
 
             memory_hits: list[Any] = []
             if resume_ctx is None:
@@ -185,6 +191,17 @@ class RunExecutor:
             run.status = RunStatus.RUNNING
             await session.commit()
             await service._broadcast("run.started", run.id, {})
+
+            memory_portal = RunMemoryPortal(
+                self.session_factory,
+                tenant_id=run.tenant_id,
+                run_id=run.id,
+                agent_id=run.agent_id,
+                thread_id=run.thread_id,
+                project_id=run.project_id,
+                user_id=user_id,
+                thread_messages=thread_messages,
+            )
 
             if memory_hits:
                 block = render_episode_block(memory_hits)
@@ -221,6 +238,7 @@ class RunExecutor:
                 thread_id=run.thread_id,
                 thread_messages=thread_messages,
                 memory_hits=memory_hits,
+                memory=memory_portal,
                 attachments=attachments,
                 step_index_base=step_index_base,
                 emit=_emit,

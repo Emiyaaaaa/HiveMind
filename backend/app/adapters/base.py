@@ -12,7 +12,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
 from ulid import ULID
 
@@ -39,6 +39,36 @@ class MemoryHit:
     kind: str = "episode"
 
 
+class MemoryPortal(Protocol):
+    """Run-scoped memory API. Adapters use this instead of querying storage.
+
+    Scope ids (tenant, thread, agent, project, user) are bound by the runtime.
+    ``search`` / ``store`` must not accept caller-supplied ids.
+    """
+
+    async def window(self) -> list[dict[str, Any]]:
+        """L1 thread window already trimmed for this run."""
+
+    async def search(
+        self,
+        query: str,
+        *,
+        limit: int = 8,
+        scope: str | None = None,
+        kind: str | None = None,
+    ) -> list[MemoryHit]:
+        """Rank memories visible to this run."""
+
+    async def store(
+        self,
+        content: str,
+        *,
+        kind: str = "fact",
+        scope: str | None = None,
+    ) -> str:
+        """Persist one memory and return its id."""
+
+
 @dataclass
 class AdapterContext:
     """Per-run state exposed to adapters.
@@ -61,6 +91,8 @@ class AdapterContext:
     thread_messages: list[dict[str, Any]] = field(default_factory=list)
     # Episodes recalled for this run (empty when none). Also seeded as a system turn.
     memory_hits: list[MemoryHit] = field(default_factory=list)
+    # Bound search/store for builtin ``memory.*`` tools. None outside a live run.
+    memory: MemoryPortal | None = None
     # Multimodal attachments bound to this run (metadata + storage_key); empty when none.
     attachments: list[Any] = field(default_factory=list)
     step_index_base: int = 0

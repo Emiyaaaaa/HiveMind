@@ -1,7 +1,8 @@
 """Write a short episode when a Run finishes, and recall it into the next one.
 
 Recall is recency plus token overlap (including CJK characters). Embeddings
-and ``memory.*`` tools are intentionally out of scope.
+are still out of scope. Builtin ``memory.search`` / ``memory.store`` go
+through ``RunMemoryPortal``, which calls ``search`` / ``store`` here.
 """
 
 from __future__ import annotations
@@ -138,6 +139,7 @@ class EpisodeService:
         thread_id: str | None = None,
         agent_id: str | None = None,
         project_id: str | None = None,
+        user_id: str | None = None,
         limit: int = 20,
     ) -> list[tuple[MemoryItem, float]]:
         stmt = select(MemoryItem).where(
@@ -154,6 +156,8 @@ class EpisodeService:
             stmt = stmt.where(MemoryItem.agent_id == agent_id)
         if project_id:
             stmt = stmt.where(MemoryItem.project_id == project_id)
+        if user_id:
+            stmt = stmt.where(MemoryItem.user_id == user_id)
         stmt = stmt.order_by(MemoryItem.created_at.desc()).limit(_CANDIDATES)
         rows = list((await self.session.scalars(stmt)).all())
         ranked = sorted(
@@ -176,6 +180,7 @@ class EpisodeService:
         user_id: str | None = None,
         expires_at: datetime | None = None,
         metadata: dict[str, Any] | None = None,
+        source_run_id: str | None = None,
     ) -> MemoryItem:
         text = content.strip()
         if not text:
@@ -202,6 +207,7 @@ class EpisodeService:
             scope=resolved,
             kind=kind,
             content=_clip(text, 8000),
+            source_run_id=source_run_id,
             metadata_=dict(metadata or {}),
             expires_at=expires_at,
         )

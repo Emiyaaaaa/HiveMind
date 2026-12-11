@@ -20,7 +20,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-ToolHandler = Callable[[dict[str, Any]], Awaitable[Any]]
+ToolHandler = Callable[..., Awaitable[Any]]
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,8 @@ class ToolDefinition:
     handler: ToolHandler
     description: str = ""
     parameters: dict[str, Any] = field(default_factory=dict)
+    # When true, ``AdapterToolSurface.execute`` calls ``handler(arguments, ctx)``.
+    needs_context: bool = False
 
 
 _registry: dict[str, ToolDefinition] = {}
@@ -42,6 +44,7 @@ def register_tool(
     *,
     description: str = "",
     parameters: dict[str, Any] | None = None,
+    needs_context: bool = False,
     overwrite: bool = False,
 ) -> None:
     """Register a tool handler under ``name``.
@@ -55,6 +58,7 @@ def register_tool(
         handler=handler,
         description=description,
         parameters=parameters or {"type": "object", "properties": {}},
+        needs_context=needs_context,
     )
 
 
@@ -119,6 +123,9 @@ def _register_builtins() -> None:
         description="No-op placeholder for wiring tests.",
         overwrite=True,
     )
+    from app.adapters.memory_tools import register_memory_tools
+
+    register_memory_tools()
 
 
 _register_builtins()
