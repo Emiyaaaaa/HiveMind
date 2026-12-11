@@ -124,7 +124,10 @@ class AdapterToolSurface:
         )
         started = time.monotonic()
         try:
-            result = await tool.handler(arguments)
+            if tool.needs_context:
+                result = await tool.handler(arguments, ctx)
+            else:
+                result = await tool.handler(arguments)
         except Exception as exc:
             await ctx.emit_tool_call_completed(
                 step_index=step_index,

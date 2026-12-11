@@ -91,7 +91,7 @@
 | -------------------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `Message`（`backend/app/models/run.py`）           | 单次 Run 内有序 transcript；`role` 为 system/user/assistant/tool        | 无跨 Run 语义检索；`content` 仅 TEXT（Thread L1 已补跨 Run 窗口）                                   |
 | `Checkpoint.state`                                 | adapter 不透明快照，供 retry/resume/Temporal 恢复                       | LangGraph 每次节点把整份 `graph_state`（含不断增长的 `messages`）写入 JSON；与 `Message` 行重复存储 |
-| `AdapterContext`（`backend/app/adapters/base.py`） | 只写：`emit_message` / `emit_checkpoint`；只读：`thread_messages`（L1） | 无 `recall` / `search` / `store`（L2/L3 待做）                                                      |
+| `AdapterContext`（`backend/app/adapters/base.py`） | 只写：`emit_message` / `emit_checkpoint`；只读：`thread_messages`（L1）、`memory`（search/store） | 无向量检索；文档 RAG 仍待做                                                                                |
 | `POST /v1/runs`                                    | 可带可选 `thread_id` 绑定会话                                           | 无语义记忆；连续对话靠 Thread L1                                                                    |
 | 控制台 Messages / Threads                          | Run 级 Messages + Thread 连续对话页                                     | 无记忆注入审计（M2）                                                                                |
 
@@ -155,7 +155,7 @@ L0 属于执行与审计；L1–L3 才是「Agent Memory」。L0 不能删，但
 - 写入：worker 在 `run.succeeded` 后入队 `memory.ingest`；用小模型摘要 input/output/关键 tool 结果。失败 Run 可记 `kind=episode` 且标记 `outcome=failed`。
 - 读取：`AdapterContext.memory.search(query, *, scope, limit)` → 命中列表（含 id、score、content、source）。默认把 top-k 以 `role=system` 或独立 `memory` 块注入，**必须**在 Step/Message `extra` 里留下 `memory_hit_ids` 以便审计。
 - API：`GET /v1/memories?q=&scope=`、`POST /v1/memories`（人工写入）、`DELETE /v1/memories/{id}`（遗忘）。
-- 内置工具：`memory.search` / `memory.store`（走 `AdapterToolSurface`，与 MCP 工具同一套 `ToolCall` 行）。Agent 按需召回，避免每次无脑注入。
+- [x] 内置工具：`memory.search` / `memory.store`（走 `AdapterToolSurface`，与 MCP 工具同一套 `ToolCall` 行）。作用域 id 来自当前 Run，调用参数里的 tenant/thread id 会被忽略。词重叠检索，不是向量。
 - 向量：Postgres `pgvector`；embedding 模型可配。文档 RAG 作为 `kind=document_chunk` 的 ingest 管道，不另起一套 store。
 
 **验收：** 新 Run 能召回「三天前该 thread 已批准方案 X」；控制台能看到注入了哪些 memory id；删除一条 fact 后下一次 search 不再命中；跨租户 search 为空。
@@ -197,7 +197,7 @@ MemoryItem {
 class AdapterContext:
     # 现有字段...
     thread_id: str | None = None
-    memory: MemoryPortal | None = None  # search / store / list_window
+    memory: MemoryPortal | None = None  # search / store / window（工具已接；向量未做）
 
 class MemoryPortal:
     async def window(self) -> list[dict]  # L1 已裁剪
@@ -227,7 +227,7 @@ Adapters **不得** import SQLAlchemy 查 `messages` / `memory_items`（与现�
 1. L0 优化 1–3（checkpoint 瘦身 + resume 不塞大 blob）——不改 API 契约，风险低。
 2. L0 优化 4–6（窗口、分页、去重 emit）——开始动 API 与 LangGraph。
 3. ~~**M1 Thread**~~ — 已完成：`threads` + `Run.thread_id`；`AdapterContext.thread_messages`；控制台 Threads。
-4. M2 MemoryItem + pgvector + `memory.*` 工具 + 注入审计。
+4. M2 剩余：pgvector 语义检索 + 文档 RAG。`memory.search` / `memory.store` 与注入审计已落地（目前是词重叠，不是向量）。
 5. M3 治理与评测 —— 与回归套件一起。
 
 ---
