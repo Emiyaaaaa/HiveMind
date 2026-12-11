@@ -31,6 +31,7 @@ from app.core.telemetry import (
 )
 from app.db.base import Base
 from app.db.session import engine
+from app.db.vector import ensure_pgvector
 from app.events import get_event_bus
 from app.runtime.webhooks import get_webhook_dispatcher
 from app.worker.cancel import get_cancel_registry
@@ -48,6 +49,7 @@ async def _ensure_schema() -> None:
     # Mirrors the FastAPI lifespan bootstrap so the worker can run against
     # a fresh SQLite file without alembic in dev.
     async with engine.begin() as conn:
+        await ensure_pgvector(conn)
         await conn.run_sync(Base.metadata.create_all)
 
 
