@@ -90,12 +90,12 @@
 | 已有                                               | 实际作用                                                                | 缺口                                                                                                |
 | -------------------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `Message`（`backend/app/models/run.py`）           | 单次 Run 内有序 transcript；`role` 为 system/user/assistant/tool        | 无跨 Run 语义检索；`content` 仅 TEXT（Thread L1 已补跨 Run 窗口）                                   |
-| `Checkpoint.state`                                 | adapter 不透明快照，供 retry/resume/Temporal 恢复                       | LangGraph 每次节点把整份 `graph_state`（含不断增长的 `messages`）写入 JSON；与 `Message` 行重复存储 |
+| `Checkpoint.state`                                 | 图控制态快照，供 retry/resume/Temporal 恢复                             | 已瘦身：不再内联 `messages`；`tool_results` 仍随 checkpoint 累积，长工具链需监控 `checkpoint_bytes` 指标 |
 | `AdapterContext`（`backend/app/adapters/base.py`） | 只写：`emit_message` / `emit_checkpoint`；只读：`thread_messages`（L1）、`memory`（search/store，含 pgvector） | 文档切分 ingest 仍待做                                                                                |
 | `POST /v1/runs`                                    | 可带可选 `thread_id` 绑定会话                                           | 无语义记忆；连续对话靠 Thread L1                                                                    |
 | 控制台 Messages / Threads                          | Run 级 Messages + Thread 连续对话页                                     | 无记忆注入审计（M2）                                                                                |
 
-LangGraph 默认图（`backend/app/adapters/langgraph_adapter.py`）把完整 `messages` 列表交给模型，没有窗口裁剪、摘要或 token 预算。retry 时 Java/Python 把 `checkpoint_state` 塞进 `Run.metadata._resume` 再入队 Redis——长对话会把大 JSON 打进 metadata 和 job payload。
+L0 瘦身已落地：`memory.window_tokens` / `memory.summarize` 在 `_invoke_model` 前做 bounded context assembly；checkpoint 只存图控制态，恢复时从 `messages` 表重建窗口；`Run.metadata._resume` 只带 `checkpoint_index`，worker 从 DB hydrate（Java `ResumeMetadata` 同构）。这些是 L0 治理，不等于 L1–L3 记忆子系统已存在。
 
 设计原则（与 Phase 5 一致）：**记忆是 runtime 能力，adapter 只消费 API。** 不要用 LangGraph `MemorySaver` / AutoGen 内部 store 充当产品记忆，否则换 adapter 就丢记忆。
 
@@ -117,16 +117,16 @@ L0 属于执行与审计；L1–L3 才是「Agent Memory」。L0 不能删，但
 
 ### 优化：先治现有 Working Memory（L0）
 
-按投入产出比，这些可以在记忆服务上线前单独做，也能降低后续迁移成本。
+按投入产出比，这些可以在记忆服务上线前单独做，也能降低后续迁移成本。**L0 全部 9 项已落地**；`backend/tests/test_l0_memory_slimming.py` 把 checkpoint 解耦、保留策略与 resume payload 瘦身串成端到端回归，防止后续改动把大 blob 重新塞回 `Checkpoint.state` 或 `Run.metadata`。
 
-1. **Checkpoint 与 Message 解耦。** 节点 checkpoint 只存图控制态（`completed_nodes`、`pending_human`、`route`、`reply` 指针），**不要**再拷贝整份 `messages`。恢复时从 `messages` 表重建窗口。入口：`langgraph_adapter.py` 的 `emit_checkpoint`、`_initial_graph_state`。
-2. **Checkpoint 保留策略。** 默认只保留 latest + 人工审批点 + 失败前一拍；其余压缩或删。避免 Postgres JSON 与 `GET /v1/runs/{id}` 随节点数线性膨胀。入口：`run_service.py` `_handle_event("checkpoint.created")`。
-3. **Retry payload 瘦身。** `_resume` 只带 `checkpoint_index`（及必要的小字段），worker 从 DB 读 `Checkpoint.state`，禁止把整份 graph_state 写入 `Run.metadata` 再经 Redis 传递。入口：Python/Java `retry_run` / `resume_run`、`resume_context.py`。
+1. ~~**Checkpoint 与 Message 解耦。**~~ 已落地：`_checkpoint_payload` 只写图控制态（`input`、`reply`、`tool_results`、`completed_nodes`、`pending_human`、`human_input`、`route`），**不**再拷贝 `messages`；`_initial_graph_state` 从 `thread_messages` / `run_messages` 重建窗口（旧 checkpoint 内联 messages 仍兼容）。入口：`langgraph_adapter.py`。
+2. ~~**Checkpoint 保留策略。**~~ 已落地：`_prune_checkpoints` 只保留 latest + `pending_human` 人工审批点 + `retain` 标记的失败前一拍；`_retain_latest_checkpoint` 在 `step.failed` 时打标。入口：`run_service.py` `_handle_event("checkpoint.created")`。
+3. ~~**Retry payload 瘦身。**~~ 已落地：`resume_metadata` 只写 `mode` / `checkpoint_index` / `human_input`；`parse_resume_context` 忽略历史内联 `checkpoint_state`；worker 用 `_hydrate_resume_checkpoint` 从 `checkpoints` 表读 `Checkpoint.state`。Python 与 Java（`ResumeMetadata`）两侧一致。入口：`resume_context.py`、`worker/executor.py`。
 4. ~~**LLM 上下文窗口。**~~ `memory.window_tokens` / `memory.summarize`：`_invoke_model` 与 Thread seed 前做 bounded context assembly（pin system、尾部贪心保留、dropped compaction、tool-call chain repair）。
-5. **Message 分页与投影。** 新增 `GET /v1/runs/{id}/messages?cursor=&limit=`；`GET /v1/runs/{id}` 默认只带最近 K 条或省略 messages。控制台改为分页/虚拟列表。长对话的一次全量 hydrate 会拖垮 API 与前端。
-6. **减少重复 emit。** `model` 节点每个 tick 都 `emit_message(system)` + `emit_message(user)`，transcript 被 system prompt 刷屏。改为 run 级一次 system，或标记 `extra.kind=prompt_echo` 供 UI 折叠。
+5. ~~**Message 分页与投影。**~~ 已落地：`GET /v1/runs/{id}/messages?cursor=&limit=`（Python / Java 两侧）；`GET /v1/runs/{id}` 只带最近 K 条（`messages_truncated` 标记）；控制台 `MessagesPanel` 改为分页。契约见 `api-contract.md`。
+6. ~~**减少重复 emit。**~~ 已落地：`_emit_llm_system_prompt` 按唯一 prompt 去重并从已持久化 transcript 恢复 dedupe 状态；重复的 system / user 标记 `extra.kind=prompt_echo` 供 UI 折叠。
 7. ~~**`emit_message` 关联 `step_id`。**~~ 契约补 `step_index`，runtime 解析为 `step_id`；各 adapter 已传递；SSE/API `Message.step_id` 与控制台 Messages 面板对齐。
-8. **体积与保留指标。** 导出 `agentflow.memory.checkpoint_bytes`、`messages_per_run`、`prompt_tokens_from_history`；超阈值告警。超大 JSON 没有指标时要到磁盘满才发现。
+8. ~~**体积与保留指标。**~~ 已落地：`agentflow.memory.checkpoint_bytes` / `messages_per_run` / `prompt_tokens_from_history` 三个 OTel histogram + `maybe_alert_*` 阈值告警（run 终态清除）；Prometheus 规则见 `docker/prometheus/alerts.yml`。
 9. ~~**租户级保留 / 擦除。**~~ `POST /v1/runs/{id}/erase`、`POST /v1/organization/erase`、`POST /v1/retention/purge` + worker TTL sweeper；与 RBAC `tenant_id` 对齐；`MemoryErasureHook` 预留未来 Memory 行。
 
 ---
@@ -225,8 +225,8 @@ Adapters **不得** import SQLAlchemy 查 `messages` / `memory_items`（与现�
 
 ### 建议实施顺序
 
-1. L0 优化 1–3（checkpoint 瘦身 + resume 不塞大 blob）——不改 API 契约，风险低。
-2. L0 优化 4–6（窗口、分页、去重 emit）——开始动 API 与 LangGraph。
+1. ~~L0 优化 1–3（checkpoint 瘦身 + resume 不塞大 blob）~~ — 已完成；`test_l0_memory_slimming.py` 端到端回归。
+2. ~~L0 优化 4–6（窗口、分页、去重 emit）~~ — 已完成；`memory_window.py`、消息分页 API、prompt_echo 折叠。
 3. ~~**M1 Thread**~~ — 已完成：`threads` + `Run.thread_id`；`AdapterContext.thread_messages`；控制台 Threads。
 4. M2 剩余：文档切分 ingest。pgvector 语义检索、`memory.search` / `memory.store` 与注入审计已落地。
 5. M3 治理与评测 —— 与回归套件一起。
@@ -239,7 +239,7 @@ Adapters **不得** import SQLAlchemy 查 `messages` / `memory_items`（与现�
 2. **队列 OTel 指标** — `backend/app/worker/monitor.py`、`backend/app/core/telemetry.py`
 3. **Step 时间线 + ToolCall 面板** — `frontend/app/runs/`、`frontend/components/`
 4. **人工审批 UI** — 基于 `waiting_human` + resume API，Phase 4 前可先做雏形（通知侧已完成：webhook `run.waiting_human`）
-5. **Agent Memory L0 瘦身** — checkpoint 不再拷贝 messages；`_resume` 只带 index。见上方专项。
+5. ~~**Agent Memory L0 瘦身**~~ — 已完成：checkpoint 不再拷贝 messages；`_resume` 只带 index；worker 从 DB hydrate。见上方专项。
 
 ## 从哪里入手
 
