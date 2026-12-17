@@ -159,8 +159,9 @@ def register_memory_tools() -> None:
         "memory.search",
         memory_search,
         description=(
-            "Recall memories for this run. Defaults to the current thread. "
-            "Does not accept tenant or thread ids; those come from the run."
+            "Recall memories for this run. Uses cosine similarity when embeddings "
+            "are configured, otherwise token overlap. Defaults to the current "
+            "thread. Does not accept tenant or thread ids; those come from the run."
         ),
         parameters=_SEARCH_PARAMETERS,
         needs_context=True,

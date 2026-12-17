@@ -8,7 +8,7 @@ Hivemind runs as a Java API + Python worker(s) + Postgres + Redis stack.
 | --- | --- | --- |
 | `api` | `backend-java` Spring Boot JAR | Frontend-facing REST + SSE; enqueues jobs; signals cancel |
 | `worker` | `backend` Python (`python -m app.worker`) | Consumes Redis jobs; runs adapters; writes Postgres |
-| `postgres` | Postgres 16 | Durable runs, steps, messages, tool calls, checkpoints |
+| `postgres` | Postgres 16 with pgvector | Durable runs plus `memory_items.embedding` |
 | `redis` | Redis 7 | Run job stream (default: Streams + consumer group), cancel keys, event pub/sub |
 
 The Alembic migrations in `backend/alembic/` own the database schema. Apply
@@ -38,6 +38,9 @@ cd backend && uv run alembic upgrade head
 | --- | --- |
 | `AGENTFLOW_WORKER_MODE` | `queue` |
 | `AGENTFLOW_DATABASE_URL` | `postgresql+asyncpg://<user>:<pass>@<host>:5432/agentflow` |
+| `AGENTFLOW_OPENAI_API_KEY` | Enables memory embeddings. Unset keeps token-overlap search |
+| `AGENTFLOW_MEMORY_EMBEDDING_MODEL` | Embedding model (default `text-embedding-3-small`) |
+| `AGENTFLOW_MEMORY_EMBEDDING_DIMENSIONS` | Must stay `1536` unless the vector column is migrated |
 | `AGENTFLOW_REDIS_URL` | `redis://<host>:6379/0` |
 | `AGENTFLOW_JOBS_IMPL` | `streams` / `list` / `temporal` (must match Java API) |
 | `AGENTFLOW_REDIS_QUEUE_IMPL` | `streams` (used only when `AGENTFLOW_JOBS_IMPL` is unset/`streams`) |

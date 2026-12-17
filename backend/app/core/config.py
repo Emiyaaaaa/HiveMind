@@ -282,6 +282,28 @@ class Settings(BaseSettings):
         ),
     )
 
+    memory_embedding_enabled: bool = Field(
+        default=True,
+        description=(
+            "When true and an OpenAI-compatible API key is set, memory writes "
+            "store a pgvector embedding and search ranks by cosine similarity. "
+            "Without a key, search stays on token overlap."
+        ),
+    )
+    memory_embedding_model: str = Field(
+        default="text-embedding-3-small",
+        description="Model sent to the OpenAI-compatible /embeddings endpoint.",
+    )
+    memory_embedding_dimensions: int = Field(
+        default=1536,
+        ge=1,
+        le=4096,
+        description=(
+            "Width of memory_items.embedding. Must match the Postgres vector "
+            "column (Alembic 0012 uses 1536). Changing it needs a migration."
+        ),
+    )
+
     memory_checkpoint_bytes_alert_threshold: int = Field(
         default=262_144,
         ge=1024,
