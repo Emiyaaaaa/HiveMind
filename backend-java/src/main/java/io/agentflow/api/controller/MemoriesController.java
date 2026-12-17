@@ -1,5 +1,8 @@
 package io.agentflow.api.controller;
 
+import io.agentflow.api.dto.DocumentIngestRequest;
+import io.agentflow.api.dto.DocumentIngestResponse;
+import io.agentflow.api.dto.DocumentSummaryResponse;
 import io.agentflow.api.dto.MemoryCreateRequest;
 import io.agentflow.api.dto.MemoryResponse;
 import io.agentflow.api.service.MemoryService;
@@ -40,6 +43,23 @@ public class MemoriesController {
     @ResponseStatus(HttpStatus.CREATED)
     public MemoryResponse create(@RequestBody MemoryCreateRequest payload) {
         return service.store(payload);
+    }
+
+    @PostMapping("/documents")
+    @ResponseStatus(HttpStatus.CREATED)
+    public DocumentIngestResponse ingestDocument(@RequestBody DocumentIngestRequest payload) {
+        return service.ingestDocument(payload);
+    }
+
+    @GetMapping("/documents")
+    public List<DocumentSummaryResponse> listDocuments() {
+        return service.listDocuments();
+    }
+
+    @DeleteMapping("/documents/{documentId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteDocument(@PathVariable String documentId) {
+        service.deleteDocument(documentId);
     }
 
     @DeleteMapping("/{id}")
