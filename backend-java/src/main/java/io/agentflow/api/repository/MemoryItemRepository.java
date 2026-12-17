@@ -13,6 +13,8 @@ public interface MemoryItemRepository extends JpaRepository<MemoryItemEntity, St
 
     Optional<MemoryItemEntity> findByIdAndTenantId(String id, String tenantId);
 
+    List<MemoryItemEntity> findByTenantIdAndKind(String tenantId, String kind);
+
     @Query(
             """
             SELECT m FROM MemoryItemEntity m

@@ -23,6 +23,9 @@ erDiagram
     Run ||--o{ Checkpoint : has
     Run ||--o{ Attachment : has
     Run ||--o{ RunAuditEvent : audits
+    Thread ||--o{ MemoryItem : scoped
+    Agent ||--o{ MemoryItem : scoped
+    MemoryItem }o--o| Run : source
     Step ||--o{ ToolCall : has
     Step }o--|| Message : "optional step_id"
     Message ||--o{ Attachment : "optional message_id"
@@ -168,6 +171,22 @@ erDiagram
         string agent_id FK
         json run_ids
     }
+    MemoryItem {
+        string id PK
+        string tenant_id
+        string project_id FK
+        string agent_id FK
+        string thread_id FK
+        string user_id
+        string scope
+        string kind
+        text content
+        vector embedding
+        string source_run_id FK
+        json metadata
+        datetime expires_at
+        datetime created_at
+    }
 ```
 
 ## Status state machine
@@ -231,6 +250,23 @@ stateDiagram-v2
 - **`RunBatch` fans out many inputs into independent Runs.** `run_ids` is the
   ordered list of created Run ids; progress is derived from those Run rows.
   Each candidate is tagged with `_agentflow.batch_id`.
+- **`MemoryItem` is the scoped L2/L3 memory row.** `scope` is one of
+  `thread` / `agent` / `project` / `user` and the matching scope id is required;
+  every query filters by `tenant_id`. `kind` is one of `episode` (written on
+  Run completion), `fact`, `document_chunk`, `procedure`. `embedding` is a
+  `pgvector` column (in-process cosine on SQLite); when no embedding client is
+  configured it stays null and ranking falls back to recency + token overlap.
+- **`document_chunk` rows come from the ingest pipeline.**
+  `POST /v1/memories/documents` splits text into overlapping character-bounded
+  chunks and stamps `metadata.document_id`, `filename`, `chunk_index`,
+  `chunk_count` and `source`. There is no separate document table: listing and
+  deletion aggregate or filter by `metadata.document_id`. The next Run recalls
+  chunks together with episodes and audits the ids in
+  `Message.extra.memory_hit_ids`.
+- **`EpisodeErasureHook` covers MemoryItem rows.** Run-level and tenant-level
+  erasure drop `source_run_id` / `tenant_id` matches, so document chunks are
+  not an audit blind spot. Expired rows (`expires_at`) are excluded from search
+  and purged by retention.
 - **`ToolCall.id` is the lifecycle association key.** SSE
   ``tool_call.started`` / ``tool_call.completed`` carry the same ``call_id``
   (equal to ``ToolCall.id``) so parallel or same-name tool invocations within
@@ -268,6 +304,9 @@ stateDiagram-v2
 | `ix_run_audit_events_run_id` | list audit events for a run |
 | `ix_run_audit_events_run_created` | order audit events for a run |
 | `ix_agent_versions_agent_id` | list version history for an agent |
+| `ix_memory_items_tenant` | tenant-scoped memory search |
+| `ix_memory_items_tenant_thread` | recall within a thread |
+| `ix_memory_items_source_run` | erase episodes when a run is erased |
 | `uq_agent_versions_agent_version` | one snapshot per (agent, version) |
 | `ix_run_schedules_tenant_id` | list schedules for a tenant |
 | `ix_run_schedules_due` | worker sweeper: enabled + next_run_at |
