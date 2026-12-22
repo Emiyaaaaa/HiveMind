@@ -33,6 +33,9 @@ export default function RootLayout({
                 <Link href="/threads" className="hover:text-text">
                   Threads
                 </Link>
+                <Link href="/memories" className="hover:text-text">
+                  Memories
+                </Link>
                 <Link href="/regression" className="hover:text-text">
                   Regression
                 </Link>

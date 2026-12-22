@@ -8,6 +8,7 @@ import { ApprovalAudit } from "@/components/ApprovalAudit";
 import { ApprovalPanel } from "@/components/ApprovalPanel";
 import { CheckpointPanel } from "@/components/CheckpointPanel";
 import { EventStream } from "@/components/EventStream";
+import { MemoryHitsPanel } from "@/components/MemoryHitsPanel";
 import { MessagesPanel } from "@/components/MessagesPanel";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StepTimeline } from "@/components/StepTimeline";
@@ -143,6 +144,8 @@ export default function RunDetailPage({ params }: PageProps) {
       />
 
       <ToolCallPanel steps={r.steps} />
+
+      <MemoryHitsPanel messages={r.messages} />
 
       <MessagesPanel
         runId={id}

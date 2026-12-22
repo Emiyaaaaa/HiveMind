@@ -3,6 +3,7 @@ import type {
   AgentQuotaStatus,
   AgentVersion,
   Attachment,
+  MemoryItem,
   Message,
   RegressionExecution,
   RegressionExecutionResults,
@@ -17,6 +18,7 @@ import {
   MOCK_TENANT_ID,
   buildSeedAgents,
   buildSeedAudit,
+  buildSeedMemories,
   buildSeedQuotas,
   buildSeedRegressions,
   buildSeedRuns,
@@ -34,6 +36,7 @@ export type MockStore = {
   runs: Run[];
   audit: Record<string, RunAuditEvent[]>;
   attachments: Record<string, Attachment>;
+  memories: MemoryItem[];
   executions: Record<string, RegressionExecution>;
   results: Record<string, RegressionExecutionResults>;
   /** Buffered SSE events per run (newest appended). */
@@ -58,6 +61,7 @@ function createStore(): MockStore {
     runs: buildSeedRuns(),
     audit: buildSeedAudit(),
     attachments: {},
+    memories: buildSeedMemories(),
     executions: seeded.executions,
     results: seeded.results,
     events: {},

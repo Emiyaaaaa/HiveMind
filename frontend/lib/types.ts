@@ -94,6 +94,48 @@ export interface RunAuditEvent {
   created_at: string;
 }
 
+export type MemoryScope = "thread" | "agent" | "project" | "user";
+
+export type MemoryKind = "episode" | "fact" | "document_chunk" | "procedure";
+
+export interface MemoryItem {
+  id: string;
+  tenant_id: string;
+  project_id: string | null;
+  agent_id: string | null;
+  thread_id: string | null;
+  user_id: string | null;
+  scope: MemoryScope;
+  kind: MemoryKind;
+  content: string;
+  source_run_id: string | null;
+  metadata: Record<string, unknown>;
+  expires_at: string | null;
+  created_at: string;
+  score?: number | null;
+}
+
+export interface MemoryCreateInput {
+  content: string;
+  kind?: MemoryKind;
+  scope?: MemoryScope;
+  agent_id?: string;
+  thread_id?: string;
+  project_id?: string;
+  user_id?: string;
+  expires_at?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface MemorySearchParams {
+  q?: string;
+  scope?: MemoryScope;
+  kind?: MemoryKind;
+  thread_id?: string;
+  agent_id?: string;
+  limit?: number;
+}
+
 export interface Run {
   id: string;
   tenant_id: string;

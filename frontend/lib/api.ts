@@ -4,6 +4,9 @@ import type {
   AgentVersion,
   AgentVersionDiff,
   Attachment,
+  MemoryCreateInput,
+  MemoryItem,
+  MemorySearchParams,
   MessagePage,
   RegressionExecution,
   RegressionExecutionResults,
@@ -202,6 +205,26 @@ export const api = {
     request<RegressionExecutionResults>(
       `/v1/regression-executions/${executionId}/results`,
     ),
+  listMemories: (params?: MemorySearchParams) => {
+    const search = new URLSearchParams();
+    if (params?.q) search.set("q", params.q);
+    if (params?.scope) search.set("scope", params.scope);
+    if (params?.kind) search.set("kind", params.kind);
+    if (params?.thread_id) search.set("thread_id", params.thread_id);
+    if (params?.agent_id) search.set("agent_id", params.agent_id);
+    if (params?.limit != null) search.set("limit", String(params.limit));
+    const query = search.toString();
+    return request<MemoryItem[]>(`/v1/memories${query ? `?${query}` : ""}`);
+  },
+  createMemory: (body: MemoryCreateInput) =>
+    request<MemoryItem>("/v1/memories", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteMemory: (id: string) =>
+    request<void>(`/v1/memories/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
 };
 
 export function eventStreamUrl(runId: string): string {
