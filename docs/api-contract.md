@@ -697,6 +697,109 @@ also runs this sweep in the background when TTL is configured.
 
 Optional body: ``{ "tenant_id": "default", "dry_run": false }``.
 
+### `GET /v1/memories?q=&scope=&kind=&thread_id=&agent_id=&limit=20` → 200
+
+Viewer. Tenant-scoped memory search over ``memory_items``. ``q`` ranks by
+``pgvector`` cosine similarity when an embedding client is configured, and by
+recency + token overlap (CJK-aware) otherwise. ``limit`` caps at 50. Expired
+rows are excluded. ``kind`` accepts ``episode``, ``fact``,
+``document_chunk``, ``procedure``.
+
+```json
+[
+  {
+    "id": "01HZ...",
+    "tenant_id": "default",
+    "scope": "thread",
+    "kind": "episode",
+    "content": "outcome=succeeded\ninput: ...",
+    "source_run_id": "01HZ...",
+    "metadata": { "outcome": "succeeded" },
+    "expires_at": null,
+    "created_at": "2026-12-17T03:00:00+00:00",
+    "score": 0.83
+  }
+]
+```
+
+### `POST /v1/memories` → 201
+
+Operator. Manually store one memory row (``kind`` defaults to ``fact``).
+``scope`` is inferred from ``thread_id`` / ``agent_id`` when omitted; a
+scope-specific id is mandatory. ``content`` is 1–8000 characters. Rejects
+invalid kind/scope with **422**.
+
+```json
+{ "content": "user prefers Chinese", "kind": "fact", "scope": "user", "user_id": "u-1" }
+```
+
+### `DELETE /v1/memories/{id}` → 204
+
+Operator. Forget one row; **404** if the id is not in the caller's tenant.
+
+### `POST /v1/memories/documents` → 201
+
+Operator. Split a text document into ``kind=document_chunk`` rows. The
+pipeline is identical on the Java API and the Python worker: paragraphs and
+sentences are greedily packed into ``chunk_size``-character chunks with
+``overlap`` characters carried over; a single overlong segment is hard-windowed.
+CJK has no word boundaries, so lengths are counted in characters.
+
+```json
+{
+  "content": "回滚手册：执行 ROLLBACK-77 ...\n\n监控手册：...",
+  "filename": "runbook.txt",
+  "scope": "agent",
+  "agent_id": "01HZ...",
+  "chunk_size": 800,
+  "overlap": 100,
+  "expires_at": null
+}
+```
+
+Response:
+
+```json
+{
+  "document_id": "01HZ...",
+  "filename": "runbook.txt",
+  "scope": "agent",
+  "chunk_count": 3,
+  "item_ids": ["01HZ...", "01HZ...", "01HZ..."]
+}
+```
+
+Constraints: ``content`` ≤ 200000 characters, ``chunk_size`` 1–4000,
+``0 ≤ overlap < chunk_size``, at most 200 chunks; invalid input → **422**.
+Every chunk carries ``metadata.document_id``, ``filename``, ``chunk_index``,
+``chunk_count`` and ``source: "document_ingest"``. When an embedding client is
+configured the Python worker also fills ``memory_items.embedding``; the Java
+API leaves it null and the row stays searchable via token overlap. On the next
+Run, ``EpisodeService.recall`` injects the top-3 episodes **and** document
+chunks as a system turn and records ``Message.extra.memory_hit_ids`` for audit.
+
+### `GET /v1/memories/documents` → 200
+
+Viewer. Aggregated document summaries for the caller's tenant.
+
+```json
+[
+  {
+    "document_id": "01HZ...",
+    "filename": "runbook.txt",
+    "scope": "agent",
+    "chunk_count": 3,
+    "created_at": "2026-12-17T03:00:00+00:00"
+  }
+]
+```
+
+### `DELETE /v1/memories/documents/{document_id}` → 204
+
+Operator. Delete every chunk of one document; **404** when the document does
+not belong to the caller's tenant. Tenant-wide erasure also drops chunk rows
+through the existing ``EpisodeErasureHook``.
+
 ## Schemas
 
 ### `Agent`
@@ -915,6 +1018,43 @@ object storage — `Message.content` is never multimodal JSON.
   index: number;
   label: string | null;
   created_at: string;
+}
+```
+
+### `MemoryItem`
+
+One scoped L2/L3 memory row. ``episode`` rows are written by the worker on Run
+completion; ``document_chunk`` rows by `POST /v1/memories/documents`; ``fact``
+and ``procedure`` rows are manual or tool-written.
+
+```ts
+{
+  id: string;
+  tenant_id: string;
+  project_id: string | null;
+  agent_id: string | null;
+  thread_id: string | null;
+  user_id: string | null;
+  scope: "thread" | "agent" | "project" | "user";
+  kind: "episode" | "fact" | "document_chunk" | "procedure";
+  content: string;
+  source_run_id: string | null;
+  metadata: Record<string, unknown>;
+  expires_at: string | null;
+  created_at: string;
+  score?: number | null;
+}
+```
+
+### `DocumentSummary`
+
+```ts
+{
+  document_id: string;
+  filename: string;
+  scope: string;
+  chunk_count: number;
+  created_at: string | null;
 }
 ```
 

@@ -51,7 +51,7 @@ def prompt_text(data: dict[str, Any] | None) -> str:
 
 def render_episode_block(hits: list[MemoryHit]) -> dict[str, str]:
     """System turn seeded into the next Run. Ids stay in message ``extra``."""
-    lines = ["Earlier episodes (summary only, not the full transcript):"]
+    lines = ["Earlier context (episode summaries and document excerpts):"]
     lines.extend(f"- {hit.content}" for hit in hits)
     return {"role": "system", "content": "\n".join(lines)}
 
@@ -121,10 +121,10 @@ class EpisodeService:
         query: str,
         limit: int = _RECALL_LIMIT,
     ) -> list[MemoryHit]:
-        """Episodes for this thread, or this agent when the run has no thread."""
+        """Episodes plus document chunks for this thread, or this agent."""
         stmt = select(MemoryItem).where(
             MemoryItem.tenant_id == tenant_id,
-            MemoryItem.kind == "episode",
+            MemoryItem.kind.in_(("episode", "document_chunk")),
             or_(MemoryItem.expires_at.is_(None), MemoryItem.expires_at > datetime.now(UTC)),
         )
         if thread_id:
@@ -267,10 +267,9 @@ class EpisodeService:
         limit: int,
     ) -> list[tuple[MemoryItem, float]]:
         vector = await self._embed(query)
-        if vector is not None:
-            hits = await self._rank_by_vector(stmt, vector, limit)
-            if hits:
-                return hits
+        vector_hits = (
+            await self._rank_by_vector(stmt, vector, limit) if vector is not None else []
+        )
         lexical = stmt.order_by(MemoryItem.created_at.desc()).limit(_CANDIDATES)
         rows = list((await self.session.scalars(lexical)).all())
         ranked = sorted(
@@ -278,7 +277,17 @@ class EpisodeService:
             key=lambda pair: pair[1],
             reverse=True,
         )
-        return ranked[:limit]
+        if not vector_hits:
+            return ranked[:limit]
+        # Rows written without an embedding (e.g. through the Java API) must not
+        # become invisible just because semantic ranking is enabled.
+        merged = list(vector_hits)
+        seen = {row.id for row, _ in vector_hits}
+        for row, score in ranked:
+            if row.id not in seen and row.embedding is None:
+                merged.append((row, score))
+                seen.add(row.id)
+        return sorted(merged, key=lambda pair: pair[1], reverse=True)[:limit]
 
     async def _rank_by_vector(
         self,
