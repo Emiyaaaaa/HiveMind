@@ -2,6 +2,10 @@ import type {
   Agent,
   AgentVersionDiff,
   Attachment,
+  MemoryCreateInput,
+  MemoryItem,
+  MemoryKind,
+  MemoryScope,
   MessagePage,
   RegressionExecution,
   RegressionExecutionResults,
@@ -10,6 +14,7 @@ import type {
   Thread,
   ThreadMessagePage,
 } from "@/lib/types";
+import { MEMORY_KINDS, MEMORY_SCOPES, SCOPE_ID_FIELD } from "@/lib/memories";
 import { nextId } from "./ids";
 import { MOCK_TENANT_ID } from "./seed";
 import {
@@ -509,6 +514,96 @@ export async function handleMockApi(
           "Content-Disposition": `inline; filename="${att.filename}"`,
         },
       });
+    }
+
+    // --- memories ---
+    if (a === "memories" && !b && method === "GET") {
+      const q = url.searchParams.get("q") ?? "";
+      const scope = url.searchParams.get("scope");
+      const kind = url.searchParams.get("kind");
+      const threadId = url.searchParams.get("thread_id");
+      const agentId = url.searchParams.get("agent_id");
+      const limit = Math.min(
+        50,
+        Math.max(1, Number(url.searchParams.get("limit") ?? "20")),
+      );
+      const now = Date.now();
+      const queryTokens = q
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(Boolean);
+      const rows = store.memories.filter((item) => {
+        if (item.expires_at && new Date(item.expires_at).getTime() <= now) {
+          return false;
+        }
+        if (scope && item.scope !== scope) return false;
+        if (kind && item.kind !== kind) return false;
+        if (threadId && item.thread_id !== threadId) return false;
+        if (agentId && item.agent_id !== agentId) return false;
+        return true;
+      });
+      const ranked = rows.map((item, rank) => {
+        const recency = 1 / (1 + rank);
+        const overlap = queryTokens.length
+          ? queryTokens.filter((token) =>
+              item.content.toLowerCase().includes(token),
+            ).length / queryTokens.length
+          : 0;
+        return {
+          item,
+          score: queryTokens.length
+            ? overlap * 0.7 + recency * 0.3
+            : recency,
+        };
+      });
+      ranked.sort((left, right) => right.score - left.score);
+      return json(
+        ranked
+          .slice(0, limit)
+          .map(({ item, score }) => ({ ...item, score })),
+      );
+    }
+    if (a === "memories" && !b && method === "POST") {
+      const body = await readJson<MemoryCreateInput>(request);
+      const content = body.content?.trim();
+      if (!content) return error(422, "content is empty");
+      const kind: MemoryKind = body.kind ?? "fact";
+      if (!MEMORY_KINDS.includes(kind)) return error(422, "invalid kind");
+      const inferred: MemoryScope | "" = body.thread_id
+        ? "thread"
+        : body.agent_id
+          ? "agent"
+          : "";
+      const scope = body.scope ?? inferred;
+      if (!MEMORY_SCOPES.includes(scope as MemoryScope)) {
+        return error(422, "scope is required");
+      }
+      const idField = SCOPE_ID_FIELD[scope as MemoryScope];
+      if (!body[idField]?.trim()) return error(422, `${idField} required`);
+      const item: MemoryItem = {
+        id: nextId("mem"),
+        tenant_id: MOCK_TENANT_ID,
+        project_id: body.project_id ?? null,
+        agent_id: body.agent_id ?? null,
+        thread_id: body.thread_id ?? null,
+        user_id: body.user_id ?? null,
+        scope: scope as MemoryScope,
+        kind,
+        content: content.slice(0, 8000),
+        source_run_id: null,
+        metadata: body.metadata ?? {},
+        expires_at: body.expires_at ?? null,
+        created_at: nowIso(),
+        score: null,
+      };
+      store.memories.unshift(item);
+      return json(item, 201);
+    }
+    if (a === "memories" && b && !c && method === "DELETE") {
+      const idx = store.memories.findIndex((item) => item.id === b);
+      if (idx < 0) return error(404, "memory not found");
+      store.memories.splice(idx, 1);
+      return empty();
     }
 
     // --- comparisons / regression ---

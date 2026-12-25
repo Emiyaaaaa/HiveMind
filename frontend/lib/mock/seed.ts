@@ -2,6 +2,7 @@ import type {
   Agent,
   AgentQuotaStatus,
   AgentVersion,
+  MemoryItem,
   Message,
   RegressionExecution,
   RegressionExecutionResults,
@@ -78,6 +79,12 @@ export const SEED_AGENT_IDS = {
 export const SEED_THREAD_IDS = {
   refund: "thr_refund_8841",
   research: "thr_research_2201",
+} as const;
+
+export const SEED_MEMORY_IDS = {
+  episode: "mem_episode_refund_01",
+  fact: "mem_fact_language_01",
+  documentChunk: "mem_chunk_policy_01",
 } as const;
 
 export const SEED_RUN_IDS = {
@@ -437,8 +444,26 @@ function supportSucceededSteps(): Step[] {
 function supportSucceededMessages(): Message[] {
   return [
     {
-      id: "msg_ok_0",
+      id: "msg_ok_memory",
       index: 0,
+      step_id: null,
+      role: "system",
+      name: null,
+      content:
+        "Earlier episodes (summary only, not the full transcript):\n- outcome=succeeded\ninput: Where is my order AC-94821?\n- Refund policy: full refunds over $100 require manager approval.",
+      tool_call_id: null,
+      extra: {
+        kind: "memory",
+        memory_hit_ids: [
+          SEED_MEMORY_IDS.episode,
+          SEED_MEMORY_IDS.documentChunk,
+        ],
+      },
+      created_at: iso(3, 11),
+    },
+    {
+      id: "msg_ok_0",
+      index: 1,
       step_id: null,
       role: "user",
       name: null,
@@ -449,7 +474,7 @@ function supportSucceededMessages(): Message[] {
     },
     {
       id: "msg_ok_1",
-      index: 1,
+      index: 2,
       step_id: "stp_ok_1",
       role: "assistant",
       name: null,
@@ -460,7 +485,7 @@ function supportSucceededMessages(): Message[] {
     },
     {
       id: "msg_ok_2",
-      index: 2,
+      index: 3,
       step_id: "stp_ok_1",
       role: "tool",
       name: "lookup_order",
@@ -472,7 +497,7 @@ function supportSucceededMessages(): Message[] {
     },
     {
       id: "msg_ok_3",
-      index: 3,
+      index: 4,
       step_id: "stp_ok_2",
       role: "assistant",
       name: null,
@@ -1109,6 +1134,66 @@ export function buildSeedRegressions(): {
   results: Record<string, RegressionExecutionResults>;
 } {
   return { executions: {}, results: {} };
+}
+
+export function buildSeedMemories(): MemoryItem[] {
+  return [
+    {
+      id: SEED_MEMORY_IDS.episode,
+      tenant_id: TENANT,
+      project_id: null,
+      agent_id: SEED_AGENT_IDS.support,
+      thread_id: SEED_THREAD_IDS.refund,
+      user_id: null,
+      scope: "thread",
+      kind: "episode",
+      content: "outcome=succeeded\ninput: Where is my order AC-94821?",
+      source_run_id: SEED_RUN_IDS.succeededSupport,
+      metadata: { outcome: "succeeded" },
+      expires_at: null,
+      created_at: iso(3, 7),
+      score: null,
+    },
+    {
+      id: SEED_MEMORY_IDS.fact,
+      tenant_id: TENANT,
+      project_id: null,
+      agent_id: null,
+      thread_id: null,
+      user_id: "u_demo",
+      scope: "user",
+      kind: "fact",
+      content: "User prefers Chinese for order status updates.",
+      source_run_id: null,
+      metadata: { source: "manual" },
+      expires_at: null,
+      created_at: iso(6, 0),
+      score: null,
+    },
+    {
+      id: SEED_MEMORY_IDS.documentChunk,
+      tenant_id: TENANT,
+      project_id: null,
+      agent_id: SEED_AGENT_IDS.support,
+      thread_id: null,
+      user_id: null,
+      scope: "agent",
+      kind: "document_chunk",
+      content:
+        "Refund policy: full refunds over $100 require manager approval.",
+      source_run_id: null,
+      metadata: {
+        document_id: "doc_policy_01",
+        filename: "refund-policy.txt",
+        chunk_index: 0,
+        chunk_count: 1,
+        source: "document_ingest",
+      },
+      expires_at: null,
+      created_at: iso(12, 0),
+      score: null,
+    },
+  ];
 }
 
 export const MOCK_TENANT_ID = TENANT;
